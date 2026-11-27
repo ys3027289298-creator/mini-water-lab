@@ -1,0 +1,7 @@
+# build outputs
+foam/foam
+wave/wave
+depth/depth
+
+# python venv for analysis scripts
+.venv/
