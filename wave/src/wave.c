@@ -4,6 +4,8 @@
 #include <string.h>
 #include <math.h>
 
+#include "crest_selftest.h"
+
 #define MAXW 8
 #ifndef M_PI
 #define M_PI 3.14159265358979f
@@ -98,6 +100,8 @@ int main(void) {
     check("bad_wavelength", gerstner_sum(zw, 1, 0, 0, 0, &p, &nrm) == -2);
 
     check("bad_count", gerstner_sum(w, 0, 0, 0, 0, &p, &nrm) == -1);
+
+    failures += crest_selftest();
 
     printf("all_ok=%d\n", failures == 0);
     return failures == 0 ? 0 : 1;

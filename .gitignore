@@ -1,0 +1,10 @@
+# build outputs
+wave/wave
+foam/foam
+depth/depth
+
+# python venv for analysis scripts
+.venv/
+
+# python bytecode
+__pycache__/
