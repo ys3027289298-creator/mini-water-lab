@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>法线重建前提检查：覆盖比例与每帧开销</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1: #fcfcfb;
+    --page: #f9f9f7;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --wash: rgba(42,120,214,0.08);
+    --series-1: #2a78d6;   /* stride 1 / coverage */
+    --series-2: #eb6834;
+    --series-3: #1baf7a;
+    --series-4: #eda100;
+    --threshold: #898781;
+    --ring: #fcfcfb;
+    --border: rgba(11,11,11,0.10);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1: #1a1a19;
+      --page: #0d0d0d;
+      --text-primary: #f0efec;
+      --text-secondary: #c3c2b7;
+      --text-muted: #898781;
+      --grid: #2c2c2a;
+      --axis: #383835;
+      --wash: rgba(57,135,229,0.14);
+      --series-1: #3987e5;
+      --series-2: #d95926;
+      --series-3: #199e70;
+      --series-4: #c98500;
+      --threshold: #a9a79f;
+      --ring: #1a1a19;
+      --border: rgba(255,255,255,0.10);
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1: #1a1a19; --page: #0d0d0d;
+    --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+    --grid: #2c2c2a; --axis: #383835;
+    --wash: rgba(57,135,229,0.14);
+    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
+    --threshold: #a9a79f; --ring: #1a1a19; --border: rgba(255,255,255,0.10);
+  }
+  body { margin:0; background:var(--page); }
+  .viz-root {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text-primary);
+    max-width: 880px; margin: 0 auto; padding: 28px 20px 48px;
+  }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--text-secondary); font-size: 13px; margin: 0 0 18px; }
+  .panel {
+    background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 16px 8px; margin-bottom: 20px;
+  }
+  .panel h2 { font-size: 15px; margin: 2px 4px 6px; }
+  .panel .cap { color: var(--text-muted); font-size: 12px; margin: 0 4px 10px; }
+  .legend { display:flex; flex-wrap:wrap; gap:14px; margin: 4px 4px 0; font-size:12px; color:var(--text-secondary); }
+  .legend .key { display:inline-flex; align-items:center; gap:6px; }
+  .legend .sw { width:14px; height:2px; border-radius:1px; }
+  svg { width:100%; height:auto; display:block; }
+  .grid-line { stroke: var(--grid); stroke-width:1; }
+  .axis-line { stroke: var(--axis); stroke-width:1; }
+  .tick-label { fill: var(--text-muted); font-size:11px; }
+  .axis-title { fill: var(--text-secondary); font-size:12px; }
+  .series { fill:none; stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+  .dot { stroke: var(--ring); stroke-width:2; }
+  .end-label { fill: var(--text-secondary); font-size:11.5px; }
+  .ref-label { fill: var(--text-secondary); font-size:11px; }
+  .note { fill: var(--text-secondary); font-size:11.5px; }
+  .crosshair { stroke: var(--axis); stroke-width:1; pointer-events:none; }
+  .tt {
+    position:fixed; pointer-events:none; z-index:5; display:none;
+    background: var(--surface-1); border:1px solid var(--border); border-radius:8px;
+    padding:8px 10px; font-size:12px; box-shadow:0 4px 14px rgba(0,0,0,.18);
+    min-width:150px;
+  }
+  .tt .tt-title { color:var(--text-primary); font-weight:600; margin-bottom:4px; }
+  .tt .row { display:flex; justify-content:space-between; gap:14px; color:var(--text-secondary); }
+  .tt .row b { color:var(--text-primary); font-weight:600; font-variant-numeric: tabular-nums; }
+  .tt .dotk { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  details { margin-top:4px; }
+  summary { cursor:pointer; color:var(--text-secondary); font-size:13px; padding:6px 4px; }
+  table { border-collapse:collapse; width:100%; font-size:12px; margin-top:8px; }
+  th,td { text-align:right; padding:5px 10px; border-bottom:1px solid var(--grid); color:var(--text-secondary); font-variant-numeric: tabular-nums; }
+  th:first-child,td:first-child { text-align:left; }
+  thead th { color:var(--text-primary); }
+  .toggle { float:right; font-size:12px; background:var(--surface-1); color:var(--text-secondary);
+            border:1px solid var(--border); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  .callout { font-size:12.5px; color:var(--text-secondary); background:var(--wash);
+             border-radius:8px; padding:10px 12px; margin:6px 4px 2px; line-height:1.55; }
+  .callout b { color:var(--text-primary); }
+</style>
+</head>
+<body>
+<div class="viz-root" id="root">
+  <button class="toggle" id="themeBtn" type="button">切换主题</button>
+  <h1>法线重建前提检查：运行时还是单元测试？</h1>
+  <p class="sub">左/上：抽样步长决定的缺陷覆盖比例；右/下：网格规模决定的每帧检查开销。数据为本机实测
+     （gcc -O2，WSL2，单次 <code>hfield_validate</code> 遍历，每点 20 次取均值；帧预算按 60fps = 16.7ms）。</p>
+
+  <div class="panel">
+    <h2>图 A · 覆盖比例 vs 抽样步长（1024×1024 网格上的精确计数）</h2>
+    <p class="cap">步长 s 的遍历只访问 1/s² 的单元；单个随机缺陷被命中的概率即覆盖比例。纵轴为对数刻度。</p>
+    <svg id="chartA" viewBox="0 0 800 300" role="img" aria-label="覆盖比例随抽样步长下降的对数折线图"></svg>
+  </div>
+
+  <div class="panel">
+    <h2>图 B · 每帧检查开销 vs 网格规模（实测 µs，对数轴）</h2>
+    <p class="cap">灰线为 5% 帧预算（833µs）：线下方的配置可常驻运行时，上方必须降步长或移入加载期/测试。</p>
+    <svg id="chartB" viewBox="0 0 800 360" role="img" aria-label="四种抽样步长下检查耗时随网格规模增长的对数折线图"></svg>
+    <div class="legend" id="legendB"></div>
+    <div class="callout" id="decision"></div>
+  </div>
+
+  <details>
+    <summary>查看实测数据表</summary>
+    <div id="tables"></div>
+  </details>
+
+  <div class="tt" id="tt"></div>
+</div>
+
+<script>
+"use strict";
+/* ---- measured data (from /tmp/nbench/bench.c, gcc -O2) ---- */
+const NS = [64,128,256,512,1024,2048,4096];
+const STRIDES = [1,2,4,8];
+/* us[strideIndex][sizeIndex] */
+const US = [
+  [2.931,9.626,37.928,212.193,645.330,2493.604,10323.080],
+  [0.574,2.560,9.611,66.869,160.526,1211.385,5569.404],
+  [0.148,0.570,2.566,14.432,37.687,349.216,1886.265],
+  [0.039,0.148,0.571,3.239,9.680,98.529,567.926]
+];
+const COV = [[1,100],[2,25],[4,6.25],[8,1.5625],[16,0.3906],[32,0.0977]];
+const FRAME_US = 16700, BUDGET_PCT = 5, BUDGET_US = FRAME_US*BUDGET_PCT/100;
+const COLORS = ["var(--series-1)","var(--series-2)","var(--series-3)","var(--series-4)"];
+const COLORS_HEX_L = ["#2a78d6","#eb6834","#1baf7a","#eda100"];
+
+const css = name => getComputedStyle(document.getElementById("root")).getPropertyValue(name).trim();
+const log10 = v => Math.log(v)/Math.LN10;
+const SVGNS = "http://www.w3.org/2000/svg";
+function el(tag, attrs, parent){
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function text(parent, x, y, s, cls, anchor){
+  const t = el("text",{x,y,class:cls||"tick-label","text-anchor":anchor||"middle"},parent);
+  t.textContent = s; return t;
+}
+/* log scale builder */
+function logScale(domLo, domHi, rLo, rHi){
+  const a = log10(domLo), b = log10(domHi);
+  return v => rLo + (log10(v)-a)/(b-a)*(rHi-rLo);
+}
+
+/* ================= chart A: coverage vs stride ================= */
+function drawA(){
+  const svg = document.getElementById("chartA");
+  svg.innerHTML = "";
+  const W=800,H=300, M={l:64,r:110,t:18,b:46};
+  const xS = logScale(1,32, M.l, W-M.r);
+  const yS = logScale(0.08,100, H-M.b, M.t);
+  /* grid + y ticks (domain extends below the lowest tick so 0.0977% stays inside) */
+  [0.1,1,10,100].forEach(v=>{
+    const y=yS(v);
+    el("line",{x1:M.l,x2:W-M.r,y1:y,y2:y,class:"grid-line"},svg);
+    text(svg,M.l-10,y,v+"%","tick-label","end");
+  });
+  el("line",{x1:M.l,x2:M.l,y1:M.t,y2:H-M.b,class:"axis-line"},svg);
+  el("line",{x1:M.l,x2:W-M.r,y1:H-M.b,y2:H-M.b,class:"axis-line"},svg);
+  COV.forEach(([s])=>text(svg,xS(s),H-M.b+18,"s="+s));
+  text(svg,(M.l+W-M.r)/2,H-6,"抽样步长 stride（对数轴）","axis-title");
+  text(svg,16,(M.t+H-M.b)/2,"覆盖比例 (%)","axis-title")
+     .setAttribute("transform",`rotate(-90 16 ${(M.t+H-M.b)/2})`);
+  /* series line */
+  const d = COV.map(([s,c],i)=>`${i?"L":"M"}${xS(s)},${yS(c)}`).join("");
+  el("path",{d,class:"series",stroke:"var(--series-1)"},svg);
+  COV.forEach(([s,c])=>el("circle",{cx:xS(s),cy:yS(c),r:4.5,class:"dot",fill:"var(--series-1)"},svg));
+  /* selective direct labels: first, recommended s=8, last */
+  text(svg,xS(1)+6,yS(100)+14,"100%（全量）","end-label","start");
+  text(svg,xS(8),yS(1.5625)-12,"1.56%（运行时常驻点）","end-label","middle");
+  text(svg,xS(32)-6,yS(0.0977)+16,"0.10%","end-label","end");
+  /* hover layer */
+  const cross = el("line",{y1:M.t,y2:H-M.b,class:"crosshair",visibility:"hidden"},svg);
+  const hits = el("rect",{x:M.l,y:M.t,width:W-M.r-M.l,height:H-M.b-M.t,fill:"transparent"},svg);
+  const tt = document.getElementById("tt");
+  hits.addEventListener("mousemove", ev=>{
+    const rect = svg.getBoundingClientRect();
+    const px = (ev.clientX-rect.left)*(W/rect.width);
+    let best=COV[0], bd=Infinity;
+    COV.forEach(p=>{const dd=Math.abs(xS(p[0])-px); if(dd<bd){bd=dd;best=p;}});
+    cross.setAttribute("x1",xS(best[0])); cross.setAttribute("x2",xS(best[0]));
+    cross.setAttribute("visibility","visible");
+    tt.style.display="block";
+    tt.innerHTML = `<div class="tt-title">stride = ${best[0]}</div>
+      <div class="row"><span>覆盖比例</span><b>${best[1].toFixed(best[1]<1?3:0)}%</b></div>
+      <div class="row"><span>每维访问</span><b>1/${best[0]}</b></div>
+      <div class="row"><span>总单元访问</span><b>1/${best[0]*best[0]}</b></div>`;
+    tt.style.left=Math.min(ev.clientX+14, innerWidth-190)+"px";
+    tt.style.top=(ev.clientY-10)+"px";
+  });
+  hits.addEventListener("mouseleave",()=>{cross.setAttribute("visibility","hidden");tt.style.display="none";});
+}
+
+/* ================= chart B: cost vs grid size ================= */
+function drawB(){
+  const svg = document.getElementById("chartB");
+  svg.innerHTML = "";
+  const W=800,H=360, M={l:70,r:128,t:18,b:46};
+  const xS = logScale(64,4096, M.l, W-M.r);
+  const yS = logScale(0.03,20000, H-M.b, M.t);
+  [0.1,1,10,100,1000,10000].forEach(v=>{
+    const y=yS(v);
+    el("line",{x1:M.l,x2:W-M.r,y1:y,y2:y,class:"grid-line"},svg);
+    text(svg,M.l-10,y,v.toLocaleString(),"tick-label","end");
+  });
+  el("line",{x1:M.l,x2:M.l,y1:M.t,y2:H-M.b,class:"axis-line"},svg);
+  el("line",{x1:M.l,x2:W-M.r,y1:H-M.b,y2:H-M.b,class:"axis-line"},svg);
+  NS.forEach(n=>text(svg,xS(n),H-M.b+18,n+"²"));
+  text(svg,(M.l+W-M.r)/2,H-6,"网格边长 N（N×N 单元，对数轴）","axis-title");
+  text(svg,18,(M.t+H-M.b)/2,"每帧耗时 (µs，对数轴)","axis-title")
+     .setAttribute("transform",`rotate(-90 18 ${(M.t+H-M.b)/2})`);
+  /* affordable wash below budget line */
+  const yb = yS(BUDGET_US);
+  el("rect",{x:M.l,y:yb,width:W-M.r-M.l,height:H-M.b-yb,fill:"var(--wash)"},svg);
+  el("line",{x1:M.l,x2:W-M.r,y1:yb,y2:yb,stroke:"var(--threshold)","stroke-width":1.5},svg);
+  text(svg,W-M.r-6,yb-6,`5% 帧预算 = ${BUDGET_US.toFixed(0)}µs`,"ref-label","end");
+  text(svg,M.l+8,yb+15,"阴影区：可常驻运行时","ref-label","start");
+  /* series; right-edge labels collide on their natural y positions, so they
+   * are pinned to fixed 26px slots and connected with leader lines */
+  const slotY = k => M.t + 14 + k * 26;
+  STRIDES.forEach((s,k)=>{
+    const d = US[k].map((v,i)=>`${i?"L":"M"}${xS(NS[i])},${yS(v)}`).join("");
+    el("path",{d,class:"series",stroke:COLORS[k]},svg);
+    NS.forEach((n,i)=>el("circle",{cx:xS(n),cy:yS(US[k][i]),r:4.5,class:"dot",fill:COLORS[k]},svg));
+    const endY = yS(US[k][US[k].length-1]);
+    el("line",{x1:W-M.r,y1:endY,x2:W-M.r+7,y2:slotY(k),
+               stroke:COLORS[k],"stroke-width":1,opacity:0.7},svg);
+    text(svg,W-M.r+10,slotY(k)+4,`stride ${s}`,"end-label","start");
+  });
+  /* crossing annotation for stride 1: between 1024 and 2048 */
+  const xi = NS.indexOf(1024);
+  const p1 = {x:xS(1024),y:yS(US[0][xi])}, p2={x:xS(2048),y:yS(US[0][xi+1])};
+  const t=(log10(BUDGET_US)-log10(US[0][xi]))/(log10(US[0][xi+1])-log10(US[0][xi]));
+  const xc=p1.x+t*(p2.x-p1.x);
+  el("circle",{cx:xc,cy:yb,r:5,fill:"var(--ring)",stroke:"var(--series-1)","stroke-width":2},svg);
+  text(svg,xc-8,yb-22,"stride 1 在此越过预算（≈1400²）","end-label","end");
+  /* legend */
+  const lg = document.getElementById("legendB");
+  lg.innerHTML = STRIDES.map((s,k)=>
+    `<span class="key"><span class="sw" style="background:${COLORS_HEX_L[k]}"></span>stride ${s}（覆盖 ${(100/(s*s)).toFixed(2)}%）</span>`).join("");
+  /* decision callout, numbers filled from the same data */
+  const pct = v=>(v/FRAME_US*100).toFixed(2)+"%";
+  document.getElementById("decision").innerHTML =
+    `<b>读图结论：</b>stride 1 全量检查在 1024² 为 ${pct(US[0][4])} 帧预算、2048² 已达 ${pct(US[0][5])}，
+     故 N≤1024 的高度场全量检查常驻运行时；更大网格降为 stride 8——4096² 仅 ${pct(US[3][6])}，
+     代价是单帧覆盖率降到 1.56%，用「每帧错相位 + 加载期一次全量」补回。边界前提 P3 不进任何逐帧曲线：
+     它由 <code>hfield_normal()</code> 的分支结构强制，零遍历成本，只放单元测试。`;
+  /* hover */
+  const cross = el("line",{y1:M.t,y2:H-M.b,class:"crosshair",visibility:"hidden"},svg);
+  const hits = el("rect",{x:M.l,y:M.t,width:W-M.r-M.l,height:H-M.b-M.t,fill:"transparent"},svg);
+  const tt = document.getElementById("tt");
+  hits.addEventListener("mousemove", ev=>{
+    const rect = svg.getBoundingClientRect();
+    const px = (ev.clientX-rect.left)*(W/rect.width);
+    let bi=0,bd=Infinity;
+    NS.forEach((n,i)=>{const dd=Math.abs(xS(n)-px);if(dd<bd){bd=dd;bi=i;}});
+    cross.setAttribute("x1",xS(NS[bi])); cross.setAttribute("x2",xS(NS[bi]));
+    cross.setAttribute("visibility","visible");
+    const n=NS[bi];
+    tt.style.display="block";
+    tt.innerHTML = `<div class="tt-title">${n}×${n}（${(n*n).toLocaleString()} 单元）</div>` +
+      STRIDES.map((s,k)=>`<div class="row"><span><span class="dotk" style="background:${COLORS_HEX_L[k]}"></span>stride ${s}</span>
+        <b>${US[k][bi].toFixed(1)}µs · ${pct(US[k][bi])}</b></div>`).join("");
+    tt.style.left=Math.min(ev.clientX+14, innerWidth-230)+"px";
+    tt.style.top=(ev.clientY-10)+"px";
+  });
+  hits.addEventListener("mouseleave",()=>{cross.setAttribute("visibility","hidden");tt.style.display="none";});
+}
+
+/* ---- table view ---- */
+function tables(){
+  let h = `<table><thead><tr><th>stride</th><th>覆盖比例 %</th><th>访问单元比例</th></tr></thead><tbody>` +
+    COV.map(([s,c])=>`<tr><td>${s}</td><td>${c}</td><td>1/${s*s}</td></tr>`).join("") + `</tbody></table>`;
+  h += `<table><thead><tr><th>N×N</th>` + STRIDES.map(s=>`<th>stride ${s} (µs)</th>`).join("") + `</tr></thead><tbody>` +
+    NS.map((n,i)=>`<tr><td>${n}²</td>`+STRIDES.map((s,k)=>`<td>${US[k][i].toFixed(2)}</td>`).join("")+`</tr>`).join("") +
+    `</tbody></table>`;
+  document.getElementById("tables").innerHTML = h;
+}
+document.getElementById("themeBtn").addEventListener("click",()=>{
+  const r=document.documentElement;
+  r.setAttribute("data-theme", r.getAttribute("data-theme")==="dark"?"light":"dark");
+});
+drawA(); drawB(); tables();
+</script>
+</body>
+</html>
