@@ -37,8 +37,12 @@ static int gerstner_sum(const Gerstner* w, int n, float x, float z, float t,
         px += a * w[i].dir_x * co;
         pz += a * w[i].dir_z * co;
         py += w[i].amplitude * s;
-        nx -= w[i].dir_x * k * a * s;
-        nz -= w[i].dir_z * k * a * s;
+        /* normal of the displaced surface: dP/dx0 and dP/dz0 give, with
+         * D=(dir_x,dir_z), T = D.k.A.cos(phase) in y and -D.D.Q.A.k.sin in xz.
+         * Cross product yields n -= D.A.k.cos(phase), ny -= Q.A.k.sin(phase). */
+        nx -= w[i].dir_x * w[i].amplitude * k * co;
+        nz -= w[i].dir_z * w[i].amplitude * k * co;
+        ny -= w[i].steepness * w[i].amplitude * k * s;
         steep_total += w[i].steepness;
     }
     float len = sqrtf(nx*nx + ny*ny + nz*nz);
@@ -85,6 +89,35 @@ int main(void) {
         if (fabsf(p.y) > maxh) maxh = fabsf(p.y);
     }
     check("height_bounded", maxh <= 0.8f + 1e-3f);
+
+    /* the returned normal must match the surface it displaces: compare against
+     * finite differences of the displaced position over the domain. A mismatch
+     * here means the lighting is computed for a surface that is not drawn. */
+    int fd_ok = 1;
+    const float h = 1e-3f;
+    for (int i = 0; i <= 20 && fd_ok; i++) {
+        for (int j = 0; j <= 20 && fd_ok; j++) {
+            float x = (float)i * 0.5f, z = (float)j * 0.5f, t = 0.7f;
+            V3 xa, xb, za, zb, q;
+            gerstner_sum(w, 2, x - h, z, t, &xa, &q);
+            gerstner_sum(w, 2, x + h, z, t, &xb, &q);
+            gerstner_sum(w, 2, x, z - h, t, &za, &q);
+            gerstner_sum(w, 2, x, z + h, t, &zb, &q);
+            float tx[3] = { (xb.x - xa.x) / (2*h), (xb.y - xa.y) / (2*h), (xb.z - xa.z) / (2*h) };
+            float tz[3] = { (zb.x - za.x) / (2*h), (zb.y - za.y) / (2*h), (zb.z - za.z) / (2*h) };
+            float cx = tz[1]*tx[2] - tz[2]*tx[1];
+            float cy = tz[2]*tx[0] - tz[0]*tx[2];
+            float cz = tz[0]*tx[1] - tz[1]*tx[0];
+            float cl = sqrtf(cx*cx + cy*cy + cz*cz);
+            V3 rn, pn;
+            gerstner_sum(w, 2, x, z, t, &pn, &rn);
+            /* normal vs finite-difference normal (linearized Gerstner differs by
+             * O((sum k a)^2) ~ 2 deg at this sea state; allow 4 deg) */
+            float dot = (rn.x*cx + rn.y*cy + rn.z*cz) / cl;
+            if (dot < cosf(4.0f * (float)M_PI / 180.0f)) fd_ok = 0;
+        }
+    }
+    check("normal_matches_surface", fd_ok);
 
     check("steepness_sum_ok", steepness_valid(w, 2) == 1);
     Gerstner bad[2];
