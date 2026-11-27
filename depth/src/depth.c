@@ -65,6 +65,25 @@ int main(void) {
     check("bad_absorption", absorption(-1.0f, 0.5f) < 0.0f);
     check("bad_apparent", apparent_depth(1.0f, 0.0f) < 0.0f);
 
+    /* Snell's window: bisect the TIR boundary of refract() on exit (water -> air)
+       and compare against asin(n_air / n_water); must agree within 2 degrees. */
+    {
+        const float eta_exit = 1.0f / 0.75f;   /* n_water / n_air */
+        const float pi = 3.14159265358979f;
+        float lo = 0.0f, hi = 90.0f;           /* incidence angle from vertical, degrees */
+        for (int i = 0; i < 60; i++) {
+            float mid = 0.5f * (lo + hi);
+            float rad = mid * pi / 180.0f;
+            V3 ray = { sinf(rad), -cosf(rad), 0.0f };
+            if (refract(ray, n, eta_exit, &out)) lo = mid; else hi = mid;
+        }
+        float measured = 0.5f * (lo + hi);
+        float expected = asinf(0.75f) * 180.0f / pi;
+        printf("snell_window_measured_deg=%.2f\n", measured);
+        printf("snell_window_expected_deg=%.2f\n", expected);
+        check("snell_window_within_2deg", fabsf(measured - expected) <= 2.0f);
+    }
+
     printf("all_ok=%d\n", failures == 0);
     return failures == 0 ? 0 : 1;
 }
